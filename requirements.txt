@@ -1,0 +1,13 @@
+# Face Filter Studio - Dependencies
+# ==================================
+# Install with: pip install -r requirements.txt
+
+# Core dependencies
+opencv-python>=4.8.0
+numpy>=1.24.0
+mediapipe>=0.10.0
+scipy>=1.10.0
+
+# Optional: For GPU acceleration (uncomment if you have CUDA)
+# opencv-python-headless>=4.8.0  # Lighter version without GUI
+# onnxruntime-gpu>=1.15.0       # GPU inference for MediaPipe
