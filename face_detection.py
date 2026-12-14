@@ -126,6 +126,9 @@ class FaceDetector:
         self.connection_drawing_spec = self.mp_drawing.DrawingSpec(
             color=(0, 200, 0), thickness=1
         )
+        
+        # Adaptive temporal landmark smoothing state
+        self._smoothed_landmarks: Optional[np.ndarray] = None
     
     def detect(self, frame: np.ndarray) -> List[FaceLandmarks]:
         """
@@ -137,23 +140,39 @@ class FaceDetector:
         Returns:
             List of FaceLandmarks objects for each detected face
         """
-        # Convert BGR to RGB for MediaPipe
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        
-        # Process the frame
-        results = self.face_mesh.process(rgb_frame)
+        if frame is None or frame.size == 0:
+            return []
+
+        h, w = frame.shape[:2]
+        # Downscale large frames for ~3x faster MediaPipe inference
+        if w > 640:
+            scale = 640.0 / w
+            small = cv2.resize(frame, (640, max(1, int(h * scale))), interpolation=cv2.INTER_LINEAR)
+        else:
+            small = frame
+
+        rgb_frame = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+        rgb_frame.flags.writeable = False
+
+        try:
+            results = self.face_mesh.process(rgb_frame)
+        except Exception:
+            return []
         
         faces = []
         
         if results.multi_face_landmarks:
-            h, w = frame.shape[:2]
             
-            for face_landmarks in results.multi_face_landmarks:
+            for idx, face_landmarks in enumerate(results.multi_face_landmarks):
                 # Extract landmark coordinates
                 landmarks = np.array([
                     [lm.x * w, lm.y * h, lm.z * w]
                     for lm in face_landmarks.landmark
                 ])
+                
+                # Apply adaptive velocity-aware smoothing to primary face
+                if idx == 0:
+                    landmarks = self._smooth_landmarks(landmarks)
                 
                 # Calculate bounding box from landmarks
                 x_coords = landmarks[:, 0]
@@ -179,7 +198,28 @@ class FaceDetector:
                     confidence=1.0  # MediaPipe doesn't provide per-face confidence
                 ))
         
+        else:
+            self._smoothed_landmarks = None
+        
         return faces
+    
+    def _smooth_landmarks(self, landmarks: np.ndarray) -> np.ndarray:
+        """Apply adaptive velocity-aware smoothing to reduce jitter without lag."""
+        if (
+            self._smoothed_landmarks is None
+            or self._smoothed_landmarks.shape != landmarks.shape
+        ):
+            self._smoothed_landmarks = landmarks.copy()
+            return landmarks
+
+        face_w = max(1.0, float(np.linalg.norm(landmarks[454, :2] - landmarks[234, :2])))
+        mean_delta = float(np.mean(np.linalg.norm(landmarks[:, :2] - self._smoothed_landmarks[:, :2], axis=1)))
+        # Normalize motion by face width: 0.002 = still, 0.03+ = fast movement
+        norm_motion = mean_delta / face_w
+        alpha = float(np.clip(0.30 + (norm_motion - 0.002) * 20.0, 0.30, 0.90))
+
+        self._smoothed_landmarks = alpha * landmarks + (1.0 - alpha) * self._smoothed_landmarks
+        return self._smoothed_landmarks.copy()
     
     def get_landmark_points(
         self, 

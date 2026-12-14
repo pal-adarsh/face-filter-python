@@ -60,14 +60,14 @@ OVERLAY_CONFIGS = {
     ),
     OverlayType.MASK: OverlayConfig(
         anchor_landmarks=[1, 4, 5, 6],  # Nose region for better tracking
-        offset=(0.0, 0.35),
-        scale=1.1,
+        offset=(0.0, 0.25),
+        scale=1.05,
         scale_reference=(234, 454)  # Face width
     ),
     OverlayType.MUSTACHE: OverlayConfig(
         anchor_landmarks=[0, 11, 12, 13],  # Upper lip region
-        offset=(0.0, -0.08),
-        scale=0.65,
+        offset=(0.0, -0.18),
+        scale=1.15,
         scale_reference=(61, 291)  # Mouth width
     ),
     OverlayType.BEARD: OverlayConfig(
@@ -78,38 +78,38 @@ OVERLAY_CONFIGS = {
     ),
     OverlayType.HAT: OverlayConfig(
         anchor_landmarks=[10, 67, 297],  # Forehead region
-        offset=(0.0, -0.45),
-        scale=1.6,
+        offset=(0.0, -0.55),
+        scale=1.5,
         scale_reference=(234, 454)
     ),
     OverlayType.CROWN: OverlayConfig(
         anchor_landmarks=[10, 67, 297],
-        offset=(0.0, -0.5),
-        scale=1.4,
+        offset=(0.0, -0.45),
+        scale=1.15,
         scale_reference=(234, 454)
     ),
     OverlayType.DOG_EARS: OverlayConfig(
         anchor_landmarks=[10, 109, 338],
-        offset=(0.0, -0.35),
-        scale=1.9,
+        offset=(0.0, -0.40),
+        scale=1.45,
         scale_reference=(234, 454)
     ),
     OverlayType.CAT_EARS: OverlayConfig(
         anchor_landmarks=[10, 109, 338],
-        offset=(0.0, -0.4),
-        scale=1.7,
+        offset=(0.0, -0.42),
+        scale=1.35,
         scale_reference=(234, 454)
     ),
     OverlayType.HEARTS: OverlayConfig(
         anchor_landmarks=[33, 133, 362, 263],
-        offset=(0.0, -0.45),
-        scale=0.45,
+        offset=(0.0, -0.55),
+        scale=1.4,
         scale_reference=(33, 263)
     ),
     OverlayType.STARS: OverlayConfig(
         anchor_landmarks=[33, 133, 362, 263],
-        offset=(0.0, -0.45),
-        scale=0.45,
+        offset=(0.0, -0.55),
+        scale=1.4,
         scale_reference=(33, 263)
     ),
 }
@@ -215,7 +215,7 @@ class FaceOverlay:
         self.prev_position = None
         self.prev_size = None
         self.prev_angle = None
-        self.smooth_factor = 0.7  # Higher = more smoothing
+        self.smooth_factor = 0.45  # Balanced with FaceDetector adaptive smoothing
         
         # Generate built-in overlays
         self._generate_builtin_overlays()
@@ -255,46 +255,47 @@ class FaceOverlay:
         self.overlays[OverlayType.MASK] = self._create_mask()
     
     def _create_sunglasses(self) -> OverlayImage:
-        """Create sunglasses overlay programmatically."""
+        """Create sleek sunglasses overlay with anti-aliased frames and lens glare."""
         w, h = 400, 120
         img = np.zeros((h, w, 4), dtype=np.uint8)
-        
-        # Left lens
-        cv2.ellipse(img, (100, 60), (70, 45), 0, 0, 360, (0, 0, 0, 255), -1)
-        cv2.ellipse(img, (100, 60), (70, 45), 0, 0, 360, (40, 40, 40, 255), 3)
-        
-        # Right lens
-        cv2.ellipse(img, (300, 60), (70, 45), 0, 0, 360, (0, 0, 0, 255), -1)
-        cv2.ellipse(img, (300, 60), (70, 45), 0, 0, 360, (40, 40, 40, 255), 3)
-        
-        # Bridge
-        cv2.line(img, (170, 60), (230, 60), (40, 40, 40, 255), 5)
-        
-        # Frame
-        cv2.ellipse(img, (100, 60), (75, 50), 0, 0, 360, (20, 20, 20, 255), 4)
-        cv2.ellipse(img, (300, 60), (75, 50), 0, 0, 360, (20, 20, 20, 255), 4)
-        
+
+        for cx in (105, 295):
+            # Semi-tinted dark lens
+            cv2.ellipse(img, (cx, 62), (72, 44), 0, 0, 360, (18, 18, 24, 235), -1, cv2.LINE_AA)
+            # Subtle diagonal specular highlight
+            cv2.line(img, (cx - 42, 42), (cx - 12, 72), (255, 255, 255, 55), 8, cv2.LINE_AA)
+            cv2.line(img, (cx - 24, 34), (cx - 4, 54), (255, 255, 255, 35), 4, cv2.LINE_AA)
+            # Metallic frame rim
+            cv2.ellipse(img, (cx, 62), (74, 46), 0, 0, 360, (45, 48, 58, 255), 5, cv2.LINE_AA)
+
+        # Bridge & brow bar
+        cv2.line(img, (177, 56), (223, 56), (45, 48, 58, 255), 6, cv2.LINE_AA)
+        cv2.line(img, (165, 34), (235, 34), (55, 58, 70, 255), 3, cv2.LINE_AA)
+        # Temple tips
+        cv2.line(img, (18, 54), (32, 56), (45, 48, 58, 255), 5, cv2.LINE_AA)
+        cv2.line(img, (368, 56), (382, 54), (45, 48, 58, 255), 5, cv2.LINE_AA)
+
         config = OVERLAY_CONFIGS[OverlayType.SUNGLASSES]
         return OverlayImage(img, config)
-    
+
     def _create_glasses(self) -> OverlayImage:
-        """Create regular glasses overlay."""
+        """Create sleek transparent glasses overlay with anti-aliased frames."""
         w, h = 400, 120
         img = np.zeros((h, w, 4), dtype=np.uint8)
-        
-        # Left lens (transparent)
-        cv2.ellipse(img, (100, 60), (65, 40), 0, 0, 360, (139, 69, 19, 255), 4)
-        
-        # Right lens
-        cv2.ellipse(img, (300, 60), (65, 40), 0, 0, 360, (139, 69, 19, 255), 4)
-        
-        # Bridge
-        cv2.line(img, (165, 60), (235, 60), (139, 69, 19, 255), 4)
-        
-        # Temple arms hint
-        cv2.line(img, (30, 60), (35, 60), (139, 69, 19, 255), 4)
-        cv2.line(img, (365, 60), (370, 60), (139, 69, 19, 255), 4)
-        
+
+        for cx in (105, 295):
+            # Very subtle glass tint
+            cv2.ellipse(img, (cx, 62), (66, 40), 0, 0, 360, (235, 245, 255, 28), -1, cv2.LINE_AA)
+            # Subtle reflection
+            cv2.line(img, (cx - 38, 44), (cx - 18, 64), (255, 255, 255, 45), 5, cv2.LINE_AA)
+            # Frame
+            cv2.ellipse(img, (cx, 62), (68, 42), 0, 0, 360, (55, 85, 145, 255), 5, cv2.LINE_AA)
+
+        # Bridge & temple tips
+        cv2.line(img, (173, 58), (227, 58), (55, 85, 145, 255), 4, cv2.LINE_AA)
+        cv2.line(img, (22, 56), (37, 58), (55, 85, 145, 255), 4, cv2.LINE_AA)
+        cv2.line(img, (363, 58), (378, 56), (55, 85, 145, 255), 4, cv2.LINE_AA)
+
         config = OVERLAY_CONFIGS[OverlayType.GLASSES]
         return OverlayImage(img, config)
     
@@ -479,15 +480,24 @@ class FaceOverlay:
                         print(f"Loaded overlay: {overlay_type.value}")
                     break
     
+    def _reset_smoothing(self):
+        """Reset temporal smoothing state when switching overlays."""
+        self.prev_position = None
+        self.prev_size = None
+        self.prev_angle = None
+
     def set_overlay(self, overlay_type: OverlayType):
         """Set current overlay type."""
+        if overlay_type != self.current_type:
+            self._reset_smoothing()
         self.current_type = overlay_type
-    
+
     def next_overlay(self) -> str:
         """Cycle to next overlay."""
         types = list(OverlayType)
         current_idx = types.index(self.current_type)
         self.current_type = types[(current_idx + 1) % len(types)]
+        self._reset_smoothing()
         return self.current_type.value.replace('_', ' ').title()
     
     def prev_overlay(self) -> str:
@@ -495,6 +505,7 @@ class FaceOverlay:
         types = list(OverlayType)
         current_idx = types.index(self.current_type)
         self.current_type = types[(current_idx - 1) % len(types)]
+        self._reset_smoothing()
         return self.current_type.value.replace('_', ' ').title()
     
     def get_current_overlay_name(self) -> str:
@@ -566,11 +577,11 @@ class FaceOverlay:
             right_eye[0] - left_eye[0]
         ))
         
-        # Calculate size with improved aspect ratio handling
-        base_size = ref_dist * config.scale
-        aspect_ratio = overlay.original.shape[1] / overlay.original.shape[0]
-        w = int(base_size * aspect_ratio)
-        h = int(base_size)
+        # Calculate size with accurate width-based scaling and aspect ratio
+        base_width = ref_dist * config.scale
+        aspect_ratio = overlay.original.shape[1] / max(1, overlay.original.shape[0])
+        w = int(base_width)
+        h = int(base_width / aspect_ratio)
         
         # Apply temporal smoothing for stable positioning
         if self.prev_size is not None:
@@ -585,12 +596,16 @@ class FaceOverlay:
         if w <= 0 or h <= 0:
             return frame
         
-        # Get transformed overlay with anti-aliasing
-        rgb, alpha = overlay.get_transformed((w, h), angle + config.rotation_offset)
+        # Get transformed overlay (negate angle because OpenCV rotates CCW for +angle)
+        rgb, alpha = overlay.get_transformed((w, h), -angle + config.rotation_offset)
         
-        # Calculate position with offset and smoothing
-        offset_x = config.offset[0] * ref_dist
-        offset_y = config.offset[1] * ref_dist
+        # Rotate offset vector with head tilt so hat/mustache stay aligned to face axis
+        rad = np.radians(angle)
+        cos_a, sin_a = np.cos(rad), np.sin(rad)
+        raw_ox = config.offset[0] * ref_dist
+        raw_oy = config.offset[1] * ref_dist
+        offset_x = raw_ox * cos_a - raw_oy * sin_a
+        offset_y = raw_ox * sin_a + raw_oy * cos_a
         
         x = int(anchor[0] - rgb.shape[1] // 2 + offset_x)
         y = int(anchor[1] - rgb.shape[0] // 2 + offset_y)
@@ -664,6 +679,14 @@ class OverlayController:
         self.overlay_types = list(OverlayType)
         self.current_index = 0
     
+    def set_overlay(self, overlay_type: OverlayType):
+        """Set overlay directly."""
+        self.overlay_manager.set_overlay(overlay_type)
+
+    def set_overlay(self, overlay_type: OverlayType):
+        """Set overlay directly."""
+        self.overlay_manager.set_overlay(overlay_type)
+
     def next_overlay(self) -> str:
         """Switch to next overlay."""
         return self.overlay_manager.next_overlay()
