@@ -2,12 +2,8 @@
 # ==================================
 # Install with: pip install -r requirements.txt
 
-# Core dependencies
-opencv-python>=4.8.0
-numpy>=1.24.0
-mediapipe>=0.10.0
+# Core dependencies (pinned for mp.solutions.face_mesh + numpy <2 compatibility)
+opencv-python>=4.8.0,<4.12
+numpy>=1.24.0,<2.0
+mediapipe==0.10.21
 scipy>=1.10.0
-
-# Optional: For GPU acceleration (uncomment if you have CUDA)
-# opencv-python-headless>=4.8.0  # Lighter version without GUI
-# onnxruntime-gpu>=1.15.0       # GPU inference for MediaPipe

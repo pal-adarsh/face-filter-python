@@ -1,0 +1,16 @@
+[project]
+name = "face-filter-studio"
+version = "1.1.0"
+description = "Real-time Face Filter, Face Shape Manipulation, and AR Overlay Studio"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "opencv-python>=4.8.0,<4.12",
+    "numpy>=1.24.0,<2.0",
+    "mediapipe==0.10.21",
+    "scipy>=1.10.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
