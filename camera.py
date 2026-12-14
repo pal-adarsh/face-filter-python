@@ -7,8 +7,12 @@ Provides a clean interface for real-time video processing.
 
 import cv2
 import time
+import threading
+import logging
 from typing import Optional, Tuple
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 
 class Camera:
@@ -46,6 +50,14 @@ class Camera:
         self.cap: Optional[cv2.VideoCapture] = None
         self.is_running = False
         
+        # Threaded capture state
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self._latest_frame: Optional[np.ndarray] = None
+        self._latest_ret: bool = False
+        self._frame_seq: int = 0
+        self._last_read_seq: int = -1
+        
         # FPS tracking
         self.fps_start_time = time.time()
         self.fps_frame_count = 0
@@ -73,7 +85,8 @@ class Camera:
                 print(f"Error: Could not open camera {self.camera_id}")
                 return False
             
-            # Set camera properties for optimal performance
+            # Prefer MJPG for higher FPS at 720p/1080p on USB webcams
+            self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             self.cap.set(cv2.CAP_PROP_FPS, self.target_fps)
@@ -91,41 +104,77 @@ class Camera:
             self.fps_start_time = time.time()
             self.fps_frame_count = 0
             
+            # Grab initial frame synchronously so first read() is ready
+            ret, frame = self.cap.read()
+            if ret and frame is not None:
+                with self._lock:
+                    self._latest_ret = True
+                    self._latest_frame = frame
+                    self._frame_seq = 1
+            
+            # Start background capture thread
+            self._thread = threading.Thread(target=self._capture_loop, daemon=True)
+            self._thread.start()
+            
             return True
             
         except Exception as e:
+            logger.exception("Error starting camera: %s", e)
             print(f"Error starting camera: {e}")
             return False
-    
+
+    def _capture_loop(self):
+        """Continuously grab latest frames in a background thread."""
+        while self.is_running and self.cap is not None:
+            try:
+                ret, frame = self.cap.read()
+                if ret and frame is not None:
+                    with self._lock:
+                        self._latest_ret = True
+                        self._latest_frame = frame
+                        self._frame_seq += 1
+                else:
+                    time.sleep(0.005)
+            except Exception as e:
+                logger.warning("Camera capture error: %s", e)
+                time.sleep(0.01)
+
     def read(self) -> Tuple[bool, Optional[np.ndarray]]:
         """
-        Read a frame from the camera.
+        Read the latest frame from the camera without blocking on hardware I/O.
         
         Returns:
             Tuple of (success, frame) where frame is BGR numpy array
         """
         if self.cap is None or not self.is_running:
             return False, None
-            
-        ret, frame = self.cap.read()
-        
-        if ret:
-            # Apply mirror mode if enabled
-            if self.mirror_mode:
-                frame = cv2.flip(frame, 1)
-            
-            # Update FPS counter
+
+        with self._lock:
+            if not self._latest_ret or self._latest_frame is None:
+                return False, None
+            frame = self._latest_frame.copy()
+            is_new = self._frame_seq != self._last_read_seq
+            self._last_read_seq = self._frame_seq
+
+        if self.mirror_mode:
+            frame = cv2.flip(frame, 1)
+
+        if is_new:
             self._update_fps()
-            
-        return ret, frame
-    
+
+        return True, frame
+
     def _update_fps(self):
         """Update the FPS counter."""
         self.fps_frame_count += 1
         elapsed = time.time() - self.fps_start_time
         
-        if elapsed >= 1.0:
-            self.current_fps = self.fps_frame_count / elapsed
+        if elapsed >= 0.5:
+            instant_fps = self.fps_frame_count / elapsed
+            self.current_fps = (
+                instant_fps if self.current_fps == 0.0
+                else 0.4 * instant_fps + 0.6 * self.current_fps
+            )
             self.fps_frame_count = 0
             self.fps_start_time = time.time()
     
@@ -150,6 +199,9 @@ class Camera:
     def stop(self):
         """Stop the camera and release resources."""
         self.is_running = False
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+            self._thread = None
         if self.cap is not None:
             self.cap.release()
             self.cap = None
