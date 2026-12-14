@@ -44,9 +44,13 @@ import cv2
 import numpy as np
 import time
 import os
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
+logger = logging.getLogger("FaceFilterStudio")
 
 # Import project modules
 from camera import Camera
@@ -130,11 +134,22 @@ class FaceFilterApp:
         
         # Initialize UI
         self.ui_manager = UIManager()
+        self.ui_manager.preset_tray.set_items(
+            "filter", [(ft.value.replace('_', ' ').title(), ft) for ft in FilterType]
+        )
+        self.ui_manager.preset_tray.set_items(
+            "warp", [(wm.value.replace('_', ' ').title(), wm) for wm in WarpMode]
+        )
+        self.ui_manager.preset_tray.set_items(
+            "overlay", [(ot.value.replace('_', ' ').title(), ot) for ot in OverlayType]
+        )
         
         # Application state
         self.is_running = False
         self.show_landmarks = False
         self.original_frame = None
+        self._dragging_slider = False
+        self._dragging_split = False
         
         # Create screenshots directory
         Path(self.SCREENSHOT_DIR).mkdir(exist_ok=True)
@@ -158,8 +173,11 @@ class FaceFilterApp:
         
         key = key & 0xFF
         
-        # Quit
-        if key == ord('q') or key == ord('Q'):
+        # Quit (Q or ESC)
+        if key == ord('q') or key == ord('Q') or key == 27:
+            if key == 27 and self.ui_manager.help_panel.visible:
+                self.ui_manager.toggle_help()
+                return True
             return False
         
         # Help toggle
@@ -233,17 +251,113 @@ class FaceFilterApp:
         elif key == ord('i') or key == ord('I'):
             name = self.overlay_controller.prev_overlay()
             self.ui_manager.notify(f"Overlay: {name}", UIColor.MAGENTA)
+
+        # Clear / Reset all effects
+        elif key == ord('c') or key == ord('C'):
+            self._handle_ui_action("reset_all")
+
+        # Hide / Show HUD
+        elif key == 9:  # TAB
+            self.ui_manager.toggle_hud()
         
         return True
     
+    def _handle_ui_action(self, action):
+        """Handle click actions from the interactive UI dock, tray, or slider."""
+        if isinstance(action, tuple):
+            kind, val = action
+            if kind == "set_intensity":
+                self.warp_controller.warper.set_intensity(val)
+            elif kind == "set_filter":
+                self.filter_manager.set_filter(val)
+                self.ui_manager.notify(f"Filter: {self.filter_manager.get_current_filter_name()}", UIColor.CYAN)
+            elif kind == "set_warp":
+                self.warp_controller.warper.set_mode(val)
+                self.ui_manager.notify(f"Warp: {self.warp_controller.get_current_mode_name()}", UIColor.GREEN)
+            elif kind == "set_overlay":
+                self.overlay_controller.set_overlay(val)
+                self.ui_manager.notify(f"Overlay: {self.overlay_controller.get_current_name()}", UIColor.MAGENTA)
+            return
+
+        if action == "tray_filter":
+            self.ui_manager.preset_tray.toggle_category("filter")
+        elif action == "tray_warp":
+            self.ui_manager.preset_tray.toggle_category("warp")
+        elif action == "tray_overlay":
+            self.ui_manager.preset_tray.toggle_category("overlay")
+        elif action == "filter_next":
+            self.ui_manager.notify(f"Filter: {self.filter_manager.next_filter()}", UIColor.CYAN)
+        elif action == "filter_prev":
+            self.ui_manager.notify(f"Filter: {self.filter_manager.prev_filter()}", UIColor.CYAN)
+        elif action == "warp_next":
+            self.ui_manager.notify(f"Warp: {self.warp_controller.next_mode()}", UIColor.GREEN)
+        elif action == "warp_prev":
+            self.ui_manager.notify(f"Warp: {self.warp_controller.prev_mode()}", UIColor.GREEN)
+        elif action == "overlay_next":
+            self.ui_manager.notify(f"Overlay: {self.overlay_controller.next_overlay()}", UIColor.MAGENTA)
+        elif action == "overlay_prev":
+            self.ui_manager.notify(f"Overlay: {self.overlay_controller.prev_overlay()}", UIColor.MAGENTA)
+        elif action == "toggle_landmarks":
+            self.show_landmarks = not self.show_landmarks
+            status = "ON" if self.show_landmarks else "OFF"
+            self.ui_manager.notify(f"Landmarks: {status}", UIColor.YELLOW)
+        elif action == "toggle_before_after":
+            self.ui_manager.toggle_before_after()
+        elif action == "reset_all":
+            self.filter_manager.set_filter(FilterType.NONE)
+            self.warp_controller.reset()
+            self.overlay_controller.set_overlay(OverlayType.NONE)
+            self.ui_manager.preset_tray.close()
+            self.ui_manager.notify("All Effects Cleared", UIColor.YELLOW)
+        elif action == "screenshot":
+            self._save_screenshot()
+        elif action == "toggle_help":
+            self.ui_manager.toggle_help()
+        elif action == "toggle_hud":
+            self.ui_manager.toggle_hud()
+
+    def _on_mouse(self, event: int, x: int, y: int, flags: int, param):
+        """Mouse callback for interactive dock, slider, and split divider."""
+        self.ui_manager.set_mouse_pos(x, y)
+        frame_w = self.original_frame.shape[1] if self.original_frame is not None else self.DEFAULT_WIDTH
+
+        if event == cv2.EVENT_LBUTTONDOWN:
+            if self.ui_manager.before_after.is_near_divider(x, frame_w):
+                self._dragging_split = True
+                return
+            action = self.ui_manager.hit_test(x, y)
+            if isinstance(action, tuple) and action[0] == "set_intensity":
+                self._dragging_slider = True
+                self._handle_ui_action(action)
+            elif action is not None:
+                self._handle_ui_action(action)
+        elif event == cv2.EVENT_MOUSEMOVE:
+            if self._dragging_split:
+                self.ui_manager.before_after.set_split_from_x(x, frame_w)
+            elif self._dragging_slider:
+                intensity = self.ui_manager.intensity_slider.hit_test(x, y)
+                if intensity is not None:
+                    self.warp_controller.warper.set_intensity(intensity)
+        elif event == cv2.EVENT_LBUTTONUP:
+            self._dragging_slider = False
+            self._dragging_split = False
+
     def _save_screenshot(self):
-        """Save current frame as screenshot."""
-        if self.processed_frame is not None:
+        """Save current frame as screenshot with error handling."""
+        if self.processed_frame is None:
+            return
+        try:
+            Path(self.SCREENSHOT_DIR).mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = f"{self.SCREENSHOT_DIR}/screenshot_{timestamp}.png"
-            cv2.imwrite(filename, self.processed_frame)
+            if not cv2.imwrite(filename, self.processed_frame):
+                raise IOError(f"cv2.imwrite failed for {filename}")
+            self.ui_manager.trigger_flash()
             self.ui_manager.notify(f"Saved: {filename}", UIColor.GREEN)
-            print(f"Screenshot saved: {filename}")
+            logger.info("Screenshot saved: %s", filename)
+        except Exception as e:
+            logger.exception("Failed to save screenshot: %s", e)
+            self.ui_manager.notify("Screenshot failed!", UIColor.RED)
     
     def _process_frame(self, frame: np.ndarray) -> np.ndarray:
         """
@@ -262,41 +376,53 @@ class FaceFilterApp:
         Returns:
             Processed frame
         """
-        # Store original for comparison
-        self.original_frame = frame.copy()
-        self.ui_manager.set_original_frame(frame)
-        
+        # Store original only when needed for before/after comparison
+        self.original_frame = frame
+        if self.ui_manager.before_after.enabled:
+            self.ui_manager.set_original_frame(frame)
+
         # Detect faces
         faces = self.face_detector.detect(frame)
         face_detected = len(faces) > 0
-        
+
         # Process the frame
         processed = frame.copy()
-        
+
         if face_detected:
-            face = faces[0]  # Use first face
-            
-            # Apply face warp
-            processed = self.warp_controller.apply(processed, face.landmarks)
-            
-            # Re-detect face after warping for accurate overlay placement
-            warped_faces = self.face_detector.detect(processed)
-            if warped_faces:
-                face = warped_faces[0]
-            
+            face = faces[0]
+
+            # Apply face warp if active
+            warp_active = self.warp_controller.get_current_mode_name().lower() != "none"
+            if warp_active:
+                try:
+                    processed = self.warp_controller.apply(processed, face.landmarks)
+                    warped_faces = self.face_detector.detect(processed)
+                    if warped_faces:
+                        face = warped_faces[0]
+                except Exception as e:
+                    logger.warning("Face warp error: %s", e)
+
             # Apply overlays
-            processed = self.overlay_controller.apply(processed, face.landmarks)
-            
-            # Draw landmarks if enabled
-            if self.show_landmarks:
+            try:
+                processed = self.overlay_controller.apply(processed, face.landmarks)
+            except Exception as e:
+                logger.warning("Overlay error: %s", e)
+
+        # Apply image filter before landmarks so landmark lines stay crisp
+        try:
+            processed = self.filter_manager.apply(processed)
+        except Exception as e:
+            logger.warning("Filter error: %s", e)
+
+        if face_detected and self.show_landmarks:
+            try:
                 processed = self.face_detector.draw_landmarks(
                     processed, face,
                     draw_mesh=False,
                     draw_contours=True
                 )
-        
-        # Apply image filter (to entire frame)
-        processed = self.filter_manager.apply(processed)
+            except Exception as e:
+                logger.warning("Landmark draw error: %s", e)
         
         # Update UI status
         self.ui_manager.update_status(
@@ -328,9 +454,10 @@ class FaceFilterApp:
         print("  APPLICATION RUNNING - Press Q to quit, H for help")
         print("=" * 60 + "\n")
         
-        # Create window
+        # Create window and register mouse callback
         cv2.namedWindow(self.WINDOW_NAME, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(self.WINDOW_NAME, self.DEFAULT_WIDTH, self.DEFAULT_HEIGHT)
+        cv2.setMouseCallback(self.WINDOW_NAME, self._on_mouse)
         
         self.is_running = True
         self.processed_frame = None
